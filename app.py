@@ -14,6 +14,7 @@ from datetime import datetime
 import streamlit as st
 
 import checker
+import keys
 import ocr
 import subjects as subj
 from i18n import LANGS, t
@@ -52,19 +53,29 @@ st.markdown(
 )
 
 # --------------------------------------------------------------- состояние ----
-SECRET_NAMES = {
-    "google_key": "GOOGLE_API_KEY",
-    "azure_key": "AZURE_DI_KEY",
-    "azure_endpoint": "AZURE_DI_ENDPOINT",
-    "anthropic_key": "ANTHROPIC_API_KEY",
-}
+KEY_FIELDS = ("google_key", "azure_key", "azure_endpoint", "anthropic_key")
 
 
-def _secret(name: str) -> str:
+def _load_secrets() -> tuple[dict, str]:
+    """Ключи из st.secrets (любые имена/разделы) + текст ошибки чтения secrets."""
     try:
-        return str(st.secrets.get(name, "") or "")
-    except Exception:  # secrets.toml отсутствует
-        return ""
+        raw = st.secrets.to_dict() if hasattr(st.secrets, "to_dict") else dict(st.secrets)
+        err = ""
+    except FileNotFoundError:
+        raw, err = {}, ""
+    except Exception as e:  # ошибка синтаксиса TOML и т.п.
+        raw = {}
+        err = "" if "NotFound" in e.__class__.__name__ else f"{e.__class__.__name__}: {str(e)[:200]}"
+    return keys.resolve(raw), err
+
+
+SECRETS, SECRETS_ERR = _load_secrets()
+
+
+def _secret(name: str):
+    if name == "google_key":
+        return SECRETS.get("google_key") or SECRETS.get("google_sa") or ""
+    return SECRETS.get(name, "")
 
 
 def init_state():
@@ -78,13 +89,14 @@ def init_state():
     ss.setdefault("text", "")
     ss.setdefault("result", None)
     ss.setdefault("raw_answer", "")
-    for k in SECRET_NAMES:
+    for k in KEY_FIELDS:
         ss.setdefault(k, "")
 
 
-def get_key(name: str) -> str:
-    """Ключ из сессии, иначе из st.secrets."""
-    return st.session_state.get(name) or _secret(SECRET_NAMES[name])
+def get_key(name: str):
+    """Ключ из сессии (вкладка «API-ключи»), иначе из st.secrets / окружения.
+    Для google_key может вернуться dict сервисного аккаунта."""
+    return st.session_state.get(name) or _secret(name)
 
 
 init_state()
@@ -280,6 +292,10 @@ with tab_check:
     has_a = bool(get_key("azure_key") and get_key("azure_endpoint"))
     has_c = bool(get_key("anthropic_key"))
 
+    st.caption(
+        f"{t('ocr_engines', L)}: "
+        f"Google {'✅' if has_g else '⚪'} · Azure {'✅' if has_a else '⚪'} · Claude {'✅' if has_c else '⚪'}"
+    )
     with st.expander(f"⚙️ {t('ocr_engines', L)}", expanded=False):
         use_g = st.checkbox(t("use_google", L), value=has_g, disabled=not has_g)
         use_a = st.checkbox(t("use_azure", L), value=has_a, disabled=not has_a)
@@ -408,16 +424,39 @@ with tab_hist:
 
 
 # ======================================================= вкладка: API-КЛЮЧИ ====
+def _show(v) -> str:
+    if isinstance(v, dict):
+        return f"service account: {v.get('client_email', '')}"
+    return mask_key(v)
+
+
 def key_status(name: str) -> str:
     if st.session_state.get(name):
-        return f"{t('status_set', L)} ({mask_key(st.session_state[name])})"
-    if _secret(SECRET_NAMES[name]):
-        return t("status_secrets", L)
+        return f"{t('status_set', L)} ({_show(st.session_state[name])})"
+    v = _secret(name)
+    if v:
+        src = SECRETS["source"].get(name, "")
+        return f"{t('status_secrets', L)} ({src}: {_show(v)})"
     return t("status_unset", L)
 
 
 with tab_keys:
     st.info(t("keys_intro", L))
+    if SECRETS_ERR:
+        st.error(f"{t('secrets_error', L)}: {SECRETS_ERR}")
+    with st.expander(f"🔎 {t('secrets_diag', L)}"):
+        names = SECRETS.get("found_names", [])
+        st.write(f"{t('secrets_found', L)}: " + (", ".join(f"`{n}`" for n in names) if names else "—"))
+        if SECRETS.get("google_sa"):
+            st.write(f"Google service account: `{SECRETS['google_sa'].get('client_email', '')}`")
+        st.caption(t("secrets_names_hint", L))
+        st.code(
+            'GOOGLE_API_KEY = "AIza..."\n'
+            'AZURE_DI_KEY = "..."\n'
+            'AZURE_DI_ENDPOINT = "https://<name>.cognitiveservices.azure.com/"\n'
+            'ANTHROPIC_API_KEY = "sk-ant-..."',
+            language="toml",
+        )
 
     # 1 — Google
     with st.container(border=True):
@@ -430,14 +469,24 @@ with tab_keys:
             save = b1.form_submit_button(t("btn_save", L))
             test = b2.form_submit_button(t("btn_test", L))
             clear = b3.form_submit_button(t("btn_clear_key", L))
+        sa_file = st.file_uploader(t("key1_json", L), type=["json"], key="sa_json")
+        if sa_file is not None:
+            try:
+                info = json.loads(sa_file.getvalue().decode("utf-8"))
+                if not all(k in info for k in ("private_key", "client_email")):
+                    raise ValueError("not a service account JSON")
+                st.session_state.google_key = info
+                st.success(f"{t('saved', L)} — {info['client_email']}")
+            except Exception as e:
+                st.error(f"JSON: {e}")
         if save and g.strip():
-            st.session_state.google_key = g.strip()
+            st.session_state.google_key = keys._clean(g)
             st.success(t("saved", L))
         if clear:
             st.session_state.google_key = ""
             st.rerun()
         if test:
-            k = g.strip() or get_key("google_key")
+            k = keys._clean(g) or get_key("google_key")
             ok, msg = ocr.test_google(k) if k else (False, t("status_unset", L))
             (st.success if ok else st.error)(f"{t('test_ok' if ok else 'test_fail', L)} — {msg}")
 

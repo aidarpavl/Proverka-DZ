@@ -45,9 +45,32 @@ def _safe_error(resp: requests.Response) -> str:
 
 # ---------------------------------------------------------------- Google ----
 GOOGLE_URL = "https://vision.googleapis.com/v1/images:annotate"
+_SA_TOKENS: dict[str, object] = {}
 
 
-def google_vision(image: bytes, api_key: str, lang: str = "auto") -> OCRResult:
+def _google_auth(cred) -> tuple[dict, dict]:
+    """cred — строка API-ключа или dict сервисного аккаунта → (params, headers)."""
+    if isinstance(cred, str):
+        return {"key": cred.strip()}, {}
+    # сервисный аккаунт: получаем OAuth-токен через google-auth
+    from google.auth.transport.requests import Request
+    from google.oauth2 import service_account
+
+    email = cred.get("client_email", "")
+    creds = _SA_TOKENS.get(email)
+    if creds is None:
+        info = dict(cred)
+        info["private_key"] = str(info["private_key"]).replace("\\n", "\n")
+        creds = service_account.Credentials.from_service_account_info(
+            info, scopes=["https://www.googleapis.com/auth/cloud-platform"]
+        )
+        _SA_TOKENS[email] = creds
+    if not creds.valid:
+        creds.refresh(Request())
+    return {}, {"Authorization": f"Bearer {creds.token}"}
+
+
+def google_vision(image: bytes, api_key, lang: str = "auto") -> OCRResult:
     res = OCRResult(engine="Google Cloud Vision")
     body = {
         "requests": [
@@ -59,7 +82,15 @@ def google_vision(image: bytes, api_key: str, lang: str = "auto") -> OCRResult:
         ]
     }
     try:
-        r = requests.post(GOOGLE_URL, params={"key": api_key}, json=body, timeout=TIMEOUT)
+        params, headers = _google_auth(api_key)
+    except ImportError:
+        res.error = "google-auth not installed (pip install google-auth)"
+        return res
+    except Exception as e:
+        res.error = f"Service account: {e.__class__.__name__}: {str(e)[:200]}"
+        return res
+    try:
+        r = requests.post(GOOGLE_URL, params=params, headers=headers, json=body, timeout=TIMEOUT)
     except requests.RequestException as e:
         res.error = f"Network: {e.__class__.__name__}"
         return res
@@ -88,7 +119,7 @@ def google_vision(image: bytes, api_key: str, lang: str = "auto") -> OCRResult:
     return res
 
 
-def test_google(api_key: str) -> tuple[bool, str]:
+def test_google(api_key) -> tuple[bool, str]:
     img = Image.new("RGB", (200, 60), "white")
     buf = io.BytesIO()
     img.save(buf, format="JPEG")

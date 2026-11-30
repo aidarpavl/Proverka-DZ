@@ -3,3 +3,4 @@ anthropic>=0.75
 requests>=2.31
 Pillow>=10.0
 pypdfium2>=4.30
+google-auth>=2.30
