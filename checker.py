@@ -6,13 +6,14 @@ import base64
 import anthropic
 
 from ocr import OCRResult
-from subjects import SCALES, SUBJECT_RULES
+from subjects import SCALES, SUBJECTS, topics_for
 from utils import extract_json, shrink_for_claude
 
+# модель → ключ перевода в i18n
 MODELS = {
-    "claude-sonnet-5-5": "Claude Sonnet 5.5 — баланс скорости и качества (рекомендуется)",
-    "claude-opus-5-5": "Claude Opus 5.5 — максимальная точность для тяжёлого почерка",
-    "claude-haiku-5-5": "Claude Haiku 5.5 — быстро и дёшево",
+    "claude-sonnet-5-5": "model_sonnet",
+    "claude-opus-5-5": "model_opus",
+    "claude-haiku-5-5": "model_haiku",
 }
 DEFAULT_MODEL = "claude-sonnet-5-5"
 
@@ -23,6 +24,7 @@ WORK_LANG = {
     "auto": "казахском и/или русском (возможна смесь)",
     "kk": "казахском",
     "ru": "русском",
+    "en": "английском (возможны пояснения на русском/казахском)",
 }
 
 
@@ -49,6 +51,8 @@ def _text_of(msg) -> str:
 RECOGNIZE_SYSTEM = f"""Ты — эксперт по распознаванию рукописного текста на кириллице,
 особенно школьных тетрадей на казахском и русском языках.
 Казахские буквы: {KZ_LETTERS}. Типичные ошибки OCR: ұ→у, ү→у, і→i/и, қ→к, ғ→г, ң→н, ө→о, ә→а/э, һ→h.
+В работах по английскому языку текст на латинице — не путай похожие латинские и кириллические буквы
+(a/а, e/е, o/о, p/р, c/с, x/х, y/у).
 Правила:
 1. Главный источник — САМО ИЗОБРАЖЕНИЕ. Результаты OCR — подсказки, они могут ошибаться.
 2. Восстанавливай слова по контексту языка и предмета, но НЕ исправляй ошибки ученика
@@ -134,9 +138,16 @@ def check_homework(
     task_part = f"\nУСЛОВИЕ ЗАДАНИЯ:\n{task.strip()}\n" if task.strip() else (
         "\nУсловие не дано — определи задание по самой работе.\n"
     )
-    user = f"""{SUBJECT_RULES[subject_key]}
+    topics = topics_for(subject_key, grade_level)
+    topics_part = (
+        f"Программа {grade_level} класса (ориентир): {topics}.\n"
+        "Оценивай с учётом уровня этого класса: не требуй знаний старших классов, "
+        "но и не занижай требования к программе текущего.\n"
+        if topics else ""
+    )
+    user = f"""{SUBJECTS[subject_key]['rules']}
 
-Класс: {grade_level}. Язык работы: {WORK_LANG.get(work_lang, WORK_LANG['auto'])}.
+{topics_part}Класс: {grade_level}. Язык работы: {WORK_LANG.get(work_lang, WORK_LANG['auto'])}.
 Оценивание: {sc['desc']}; max_grade = {sc['max']}.
 {task_part}
 РАБОТА УЧЕНИКА (распознанный текст):

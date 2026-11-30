@@ -1,7 +1,7 @@
 """
 📝 Проверка домашнего задания / Үй тапсырмасын тексеру
 Streamlit-приложение: распознавание рукописи (Google Cloud Vision + Azure Document
-Intelligence + Claude Vision) и ИИ-проверка по 8 школьным предметам. Интерфейс: kk / ru.
+Intelligence + Claude Vision) и ИИ-проверка по 14 школьным предметам 5–11 классов. Интерфейс: kk / ru (кнопки).
 Запуск:  streamlit run app.py
 """
 from __future__ import annotations
@@ -15,7 +15,8 @@ import streamlit as st
 
 import checker
 import ocr
-from i18n import LANGS, SUBJECT_NAMES, t
+import subjects as subj
+from i18n import LANGS, t
 from utils import load_images, mask_key
 
 st.set_page_config(
@@ -90,17 +91,17 @@ init_state()
 L = st.session_state.lang
 
 # ------------------------------------------------------------------ шапка ----
-lang_choice = st.radio(
-    t("ui_lang", L),
-    options=list(LANGS),
-    format_func=lambda k: LANGS[k],
-    horizontal=True,
-    index=list(LANGS).index(L),
-    label_visibility="collapsed",
-)
-if lang_choice != L:
-    st.session_state.lang = lang_choice
-    st.rerun()
+# --- переключение языка интерфейса кнопками ---
+st.markdown(f"<div style='font-size:.85rem;opacity:.7'>🌐 {t('ui_lang', L)}</div>", unsafe_allow_html=True)
+lb1, lb2 = st.columns(2)
+for col, code in zip((lb1, lb2), LANGS):
+    if col.button(
+        LANGS[code],
+        key=f"lang_btn_{code}",
+        type="primary" if code == L else "secondary",
+    ) and code != L:
+        st.session_state.lang = code
+        st.rerun()
 
 st.title(t("app_title", L))
 st.caption(t("app_subtitle", L))
@@ -210,23 +211,33 @@ def run_ocr_for_page(img: bytes, work_lang: str, use_g: bool, use_a: bool) -> li
 
 
 with tab_check:
-    subj_keys = list(SUBJECT_NAMES)
-    subject = st.selectbox(
-        t("subject", L), subj_keys, format_func=lambda k: SUBJECT_NAMES[k][L]
+    g1, g2 = st.columns([0.7, 1.3])
+    grade_level = g1.selectbox(
+        t("grade_level", L), subj.GRADES, index=subj.GRADES.index(7),
+        format_func=lambda g: f"{g} {'сынып' if L == 'kk' else 'класс'}",
     )
-    c1, c2, c3 = st.columns([1.2, 1, 0.8])
-    default_wl = {"kazakh": "kk", "russian": "ru"}.get(subject, "auto")
+    show_all = g2.checkbox(t("show_all_subjects", L), value=False)
+    subj_keys = subj.subjects_for_grade(int(grade_level), show_all)
+    subject = st.selectbox(
+        t("subject", L), subj_keys, format_func=lambda k: subj.name(k, L)
+    )
+    topics = subj.topics_for(subject, int(grade_level))
+    if topics:
+        st.caption(f"📘 {t('program_topics', L)}: {topics}")
+
+    c1, c2 = st.columns(2)
+    wl_opts = ["auto", "kk", "ru", "en"]
+    default_wl = subj.SUBJECTS[subject]["lang"]
     work_lang = c1.selectbox(
         t("work_lang", L),
-        ["auto", "kk", "ru"],
-        index=["auto", "kk", "ru"].index(default_wl),
+        wl_opts,
+        index=wl_opts.index(default_wl),
         format_func=lambda k: t(f"work_lang_{k}", L),
         key=f"wl_{subject}",
     )
     scale = c2.selectbox(
         t("grade_scale", L), ["5", "10", "100"], format_func=lambda k: t(f"scale_{k}", L)
     )
-    grade_level = c3.number_input(t("grade_level", L), 1, 11, 7)
     task = st.text_area(t("task_text", L), placeholder=t("task_placeholder", L), height=80)
 
     src = st.radio(
@@ -292,7 +303,7 @@ with tab_check:
                     try:
                         final = checker.recognize_page(
                             get_key("anthropic_key"), st.session_state.model, img,
-                            results, SUBJECT_NAMES[subject]["ru"], work_lang,
+                            results, subj.name(subject, "ru"), work_lang,
                         )
                     except Exception as e:
                         st.error(f"Claude — {t('engine_error', L)}: {e.__class__.__name__}: {str(e)[:200]}")
@@ -344,7 +355,7 @@ with tab_check:
                     try:
                         result, raw = checker.check_homework(
                             get_key("anthropic_key"), st.session_state.model, text,
-                            subject, SUBJECT_NAMES[subject][L], L, work_lang, scale,
+                            subject, subj.name(subject, L), L, work_lang, scale,
                             int(grade_level), task, pages,
                         )
                     except Exception as e:
@@ -355,7 +366,8 @@ with tab_check:
                     entry = {
                         "id": now.strftime("%Y%m%d_%H%M%S"),
                         "time": now.strftime("%d.%m.%Y %H:%M"),
-                        "subject": SUBJECT_NAMES[subject][L],
+                        "subject": subj.name(subject, L),
+                        "grade_level": int(grade_level),
                         "subject_key": subject,
                         "lang": L,
                         "scale": scale,
@@ -391,7 +403,7 @@ with tab_hist:
             st.rerun()
         for i, h in enumerate(hist):
             r = h.get("result") or {}
-            with st.expander(f"{h['time']} · {h['subject']} · {r.get('grade', '—')}/{r.get('max_grade', '—')}"):
+            with st.expander(f"{h['time']} · {h.get('grade_level', '')} · {h['subject']} · {r.get('grade', '—')}/{r.get('max_grade', '—')}"):
                 render_result(h.get("result"), h.get("raw", ""), h, f"h{i}")
 
 
@@ -465,7 +477,7 @@ with tab_keys:
         st.session_state.model = st.selectbox(
             t("model", L), models,
             index=models.index(st.session_state.model) if st.session_state.model in models else 0,
-            format_func=lambda m: checker.MODELS[m],
+            format_func=lambda m: t(checker.MODELS[m], L),
         )
         with st.form("f_anthropic", clear_on_submit=True):
             c = st.text_input(t("key3_label", L), type="password", help=t("key3_help", L),

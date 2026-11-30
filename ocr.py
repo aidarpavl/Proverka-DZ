@@ -12,7 +12,12 @@ from PIL import Image
 TIMEOUT = 60
 LOW_CONF = 0.75  # слова ниже этого порога считаются сомнительными
 
-LANG_HINTS = {"auto": ["kk", "ru"], "kk": ["kk", "ru"], "ru": ["ru", "kk"]}
+LANG_HINTS = {
+    "auto": ["kk", "ru"],
+    "kk": ["kk", "ru"],
+    "ru": ["ru", "kk"],
+    "en": ["en", "ru", "kk"],
+}
 
 
 @dataclass
