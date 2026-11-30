@@ -1,0 +1,10 @@
+[theme]
+primaryColor = "#00a6fb"
+base = "light"
+font = "sans serif"
+
+[server]
+maxUploadSize = 50
+
+[browser]
+gatherUsageStats = false
