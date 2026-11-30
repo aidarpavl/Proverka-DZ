@@ -91,7 +91,6 @@ def recognize_page(
     msg = _client(api_key).messages.create(
         model=model,
         max_tokens=4096,
-        temperature=0,
         system=RECOGNIZE_SYSTEM,
         messages=[{"role": "user", "content": [_img_block(image), {"type": "text", "text": user}]}],
     )
@@ -168,7 +167,6 @@ def check_homework(
     msg = _client(api_key).messages.create(
         model=model,
         max_tokens=8000,
-        temperature=0.2,
         system=CHECK_SYSTEM,
         messages=[{"role": "user", "content": content}],
     )
